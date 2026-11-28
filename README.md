@@ -131,7 +131,9 @@ Some hard-won details:
   the host renders pages itself; the startup log must not say
   `[serve] running on orcad`.
 - The runtime is an Electron process and will not start without an X server,
-  so the service wraps it in `xvfb-run` — an in-memory display, not a GUI. Under
+  so the service wraps it in `xvfb-run` — an in-memory display, not a GUI —
+  at 1920×1080 rather than its default 640×480, which cramps the browser pages
+  the host renders for phones. Under
   WSL specifically, WSLg's own display (`DISPLAY=:0`) makes it die with `SIGTRAP`.
 - On a tailnet the advertised address never changes. Without one, on WSL the
   LAN address survives reboots only if the NAT subnet is pinned in

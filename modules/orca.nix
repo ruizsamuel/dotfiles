@@ -54,7 +54,9 @@ let
     # --refuse-public: only localhost, LAN and Tailscale clients get in. Without
     # it Orca also accepts public addresses whenever the advertised address is
     # a hostname — as on `server` — or once any device has connected from one.
-    exec ${pkgs.xvfb-run}/bin/xvfb-run -a \
+    # xvfb-run's default screen is 640x480, and the browser pages this host
+    # renders for phones and the web client are confined to it.
+    exec ${pkgs.xvfb-run}/bin/xvfb-run -a -s "-screen 0 1920x1080x24" \
       ${orca}/bin/orca serve --port ${toString cfg.port} --pairing-address "$addr" \
         --refuse-public
   '';
