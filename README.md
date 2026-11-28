@@ -71,32 +71,64 @@ mobile — can attach to the machine. See the
 [remote servers documentation](https://www.onorca.dev/docs/remote-servers).
 
 ```bash
-orca-pairing                            # print the pairing URL
+orca-pairing                            # pair another Orca: desktop app or browser
+orca-pairing --mobile                   # pair Orca Mobile: QR code + link
 systemctl --user status orca-serve      # is it up?
 journalctl --user -t orca-serve -e      # full server log
 ```
 
-Paste the `orca://pair?code=…` URL into the client under
-**Settings → Remote Orca Servers → Add Server**.
+`orca-pairing` is the one pairing command for every client; it wraps
+`orca pair`. The link tells the client which address to dial, and that address
+is all `--address` controls: the server listens on every interface regardless.
+`orca-pairing` always passes one, resolved the same way the service resolves its
+own:
 
-`orca-pairing` is the only command needed when the machine's address changes: it
-compares what the running service advertises against what the configuration
-expects and restarts it to regenerate the URL if they differ. Nothing in the Nix
-configuration changes.
+1. `local.orca.pairingAddress`, if the host sets it (`server` advertises its
+   MagicDNS name).
+2. Otherwise this machine's Tailscale address (`tailscale ip -4`), when it is on
+   a tailnet.
+3. Otherwise the LAN address: the source address of the default route.
+
+To advertise something else for a single link, pass it yourself; it wins over
+the computed one:
+
+```bash
+orca-pairing --address 192.168.1.20            # LAN IP
+orca-pairing --mobile --address thinkpad       # MagicDNS name
+```
+
+- **Desktop app** — paste the `orca://pair?code=…` link under
+  **Settings → Remote Orca Servers → Add Server**.
+- **Browser** — open the `http://…/web-index.html#pairing=…` link printed
+  beneath it.
+- **Orca Mobile** — scan the QR code from `orca-pairing --mobile`. A runtime
+  link from plain `orca-pairing` does not work on the phone:
+  each offer is scoped to one kind of client.
+
+Any other flag goes straight to `orca pair`: `--rotate` retires the unused
+offer and makes a new one, `--json` prints it machine-readable, and
+`--mobile --relay` pairs the phone off the LAN through Orca's relay (needs
+`orca auth login` on this machine).
+
+Pairing never restarts the service and paired clients stay connected. When the
+machine's address changes just run `orca-pairing` again; nothing in the Nix
+configuration changes. The link the service prints in its log on startup is
+not needed.
 
 Some hard-won details:
 
-- The server always binds `0.0.0.0` — there is no bind flag. `local.orca.pairingAddress`
-  only changes what clients are told. Left unset it advertises the machine's LAN
-  address, detected at service start; an address containing `://` is embedded in
-  the pairing code verbatim, with no port appended, which is what the `server`
-  host uses to advertise its public subdomain behind nginx. `localhost` does
+- The server binds `0.0.0.0`; `orca serve --bind` exists but the module does not
+  use it. `local.orca.pairingAddress` only changes what clients are told. Left
+  unset it is detected as described above; an address containing `://` is
+  embedded in the pairing code verbatim, with no port appended, which is how to
+  advertise an endpoint behind a reverse proxy. `localhost` does
   **not** work: the client reads a loopback endpoint as its own runtime and
   refuses to pair.
 - The runtime is an Electron process and will not start without an X server,
   so the service wraps it in `xvfb-run` — an in-memory display, not a GUI. Under
   WSL specifically, WSLg's own display (`DISPLAY=:0`) makes it die with `SIGTRAP`.
-- On WSL the address survives reboots only if the NAT subnet is pinned in
+- On a tailnet the advertised address never changes. Without one, on WSL the
+  LAN address survives reboots only if the NAT subnet is pinned in
   `.wslconfig` on the Windows side, otherwise WSL regenerates it on every boot
   and you have to pair again:
 
@@ -106,7 +138,11 @@ Some hard-won details:
   natNetwork=192.168.128.0/20
   ```
 
-- Never expose the Orca port to the public internet.
+- Never expose the Orca port to the public internet. The service runs with
+  `--refuse-public`, so the runtime itself only admits localhost, LAN and
+  Tailscale addresses; without it Orca also admits public ones whenever the
+  advertised address is a hostname (as on `server`) or once a device has
+  connected from one.
 
 ### Updating Orca
 

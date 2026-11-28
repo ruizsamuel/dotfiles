@@ -11,9 +11,23 @@ let
 
   orca = pkgs.callPackage ../pkgs/orca.nix { };
 
-  # The outbound source address, which is the LAN interface. Picking it from the
-  # default route ignores docker0 and, on WSL, the internal loopback.
-  detectIp = "${pkgs.iproute2}/bin/ip -4 route get 1.1.1.1 | ${pkgs.gawk}/bin/awk '{print $7; exit}' ";
+  # The address advertised when `pairingAddress` is unset. The tailnet address
+  # comes first: it is stable across networks and reboots — on WSL the LAN one
+  # changes on every boot unless the NAT subnet is pinned — and reachable from
+  # every device on the tailnet. `tailscale` comes from the host distribution,
+  # not Nix, hence the lookup; with it absent or logged out, this falls back to
+  # the outbound source address of the default route, which is the LAN
+  # interface (ignoring docker0 and, on WSL, the internal loopback).
+  detectIp = pkgs.writeShellScript "orca-detect-ip" ''
+    if command -v tailscale >/dev/null 2>&1; then
+      ip=$(tailscale ip -4 2>/dev/null | ${pkgs.coreutils}/bin/head -n1) || ip=
+      if [ -n "$ip" ]; then
+        echo "$ip"
+        exit 0
+      fi
+    fi
+    ${pkgs.iproute2}/bin/ip -4 route get 1.1.1.1 | ${pkgs.gawk}/bin/awk '{print $7; exit}'
+  '';
 
   serveStart = pkgs.writeShellScript "orca-serve-start" ''
     set -eu
@@ -37,8 +51,12 @@ let
       echo "orca-serve: could not determine this machine's IP address" >&2
       exit 1
     fi
+    # --refuse-public: only localhost, LAN and Tailscale clients get in. Without
+    # it Orca also accepts public addresses whenever the advertised address is
+    # a hostname — as on `server` — or once any device has connected from one.
     exec ${pkgs.xvfb-run}/bin/xvfb-run -a \
-      ${orca}/bin/orca serve --port ${toString cfg.port} --pairing-address "$addr"
+      ${orca}/bin/orca serve --port ${toString cfg.port} --pairing-address "$addr" \
+        --refuse-public
   '';
 
   # Orca keeps its whole state — repos, worktrees, sessions — in one mutable
@@ -61,58 +79,42 @@ let
     ${pkgs.coreutils}/bin/rm -f "$tmp"
   '';
 
-  # What the advertised endpoint should look like. Mirrors Orca's own
-  # resolution: an address containing "://" is taken verbatim, a bare host keeps
-  # the bound port. Without this the helper would compare a fixed address
-  # against the detected IP, never match, and restart the service on every run.
-  expectedEndpoint =
-    if cfg.pairingAddress == null then
-      "ws://$(${detectIp}):${toString cfg.port}"
-    else if lib.hasInfix "://" cfg.pairingAddress then
-      cfg.pairingAddress
-    else
-      "ws://${cfg.pairingAddress}:${toString cfg.port}";
-
-  # The one command to remember when the machine's IP changes: it prints the
-  # pairing URL and, if the advertised address is stale, restarts the service to
-  # regenerate it. No need to touch the Nix configuration.
+  # The one pairing command, for every kind of client: `orca-pairing` prints an
+  # access link for another Orca (desktop app or browser) and
+  # `orca-pairing --mobile` a QR code and link for Orca Mobile. Any other flag
+  # (--rotate, --json, --relay...) goes straight to `orca pair`, after our own
+  # --address, so `orca-pairing --address <host>` overrides it for one link:
+  # `orca pair` keeps the last --address it is given.
+  #
+  # `orca pair` asks the running service for an offer, so nothing restarts and
+  # paired clients stay connected. It does NOT reuse the service's
+  # --pairing-address: left alone it picks its own default address, so the
+  # address is always passed explicitly, resolved the same way the service
+  # resolves it.
   pairing = pkgs.writeShellScriptBin "orca-pairing" ''
     set -eu
 
-    # $since scopes the journal to the current run of the service: reading an
-    # older line would hand out a URL for a previous address.
-    since="-1 year"
-
-    field() {
-      journalctl --user -t orca-serve --since "$since" --no-pager \
-        | ${pkgs.gnugrep}/bin/grep -F "$1" \
-        | tail -n1 \
-        | ${pkgs.gnused}/bin/sed "s|.*$1 ||"
-    }
-    advertised() {
-      field 'Advertised endpoint:'
-    }
-    expected="${expectedEndpoint}"
-
-    if [ "$(advertised)" != "$expected" ] || ! systemctl --user is-active --quiet orca-serve; then
-      echo "advertising $expected; restarting orca-serve..." >&2
-      since=$(${pkgs.coreutils}/bin/date '+%Y-%m-%d %H:%M:%S')
-      systemctl --user restart orca-serve
+    if ! systemctl --user is-active --quiet orca-serve; then
+      echo "orca-serve is not running; starting it..." >&2
+      systemctl --user start orca-serve
+      # The runtime takes a few seconds to accept requests.
+      for _ in $(${pkgs.coreutils}/bin/seq 60); do
+        ${orca}/bin/orca status --json 2>/dev/null \
+          | ${pkgs.jq}/bin/jq -e '.result.runtime.reachable' >/dev/null && break
+        sleep 1
+      done
     fi
 
-    # The runtime takes a few seconds to announce itself.
-    for _ in $(${pkgs.coreutils}/bin/seq 60); do
-      url=$(field 'Pairing URL:')
-      if [ -n "''${url:-}" ] && [ "$(advertised)" = "$expected" ]; then
-        echo "$url"
-        exit 0
-      fi
-      sleep 1
-    done
+    addr='${toString cfg.pairingAddress}'
+    if [ -z "$addr" ]; then
+      addr=$(${detectIp})
+    fi
+    if [ -z "$addr" ]; then
+      echo "orca-pairing: could not determine this machine's IP address" >&2
+      exit 1
+    fi
 
-    echo "orca-pairing: the server never announced itself; see" \
-      "'journalctl --user -t orca-serve -e'" >&2
-    exit 1
+    exec ${orca}/bin/orca pair --address "$addr" "$@"
   '';
 in
 {
@@ -143,7 +145,9 @@ in
       description = ''
         Address advertised to clients. "localhost" does NOT work: the client
         reads a loopback endpoint as its own runtime and refuses to pair.
-        Null detects this machine's IP at service start.
+        Null detects this machine's IP: its Tailscale address when it is on a
+        tailnet, its LAN address otherwise. `orca-pairing --address <host>`
+        overrides it for a single link.
       '';
     };
   };
