@@ -12,16 +12,16 @@
 }:
 
 let
-  version = "1.4.222";
+  version = "1.4.281";
 
   sources = {
     x86_64-linux = {
       file = "orca-linux.AppImage";
-      hash = "sha256-P/vCcym7Qn1t3LfkCM98LVyIhgLUsPS5is/XTdW6XrU=";
+      hash = "sha256-TPdIy1s2Ch9TKEWtiPz1SpkEUnSumU/E2RS3Opi52JM=";
     };
     aarch64-linux = {
       file = "orca-linux-arm64.AppImage";
-      hash = "sha256-/DYwXAnGlCrbf79CugHO5Y/tF96cYY20LXbz+gIRBEQ=";
+      hash = "sha256-MPblEfc3P7xhi67xNlZVrYcfmthBovaoggCqONDEjG4=";
     };
   };
 
