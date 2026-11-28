@@ -191,6 +191,11 @@ in
           # (`claude`, ...) arrives too early and fails. Pointing at zsh makes
           # it use the zsh wrapper directly.
           "SHELL=%h/.nix-profile/bin/zsh"
+          # Since 1.4.281 `orca serve` defaults to orcad, a Node server with no
+          # Chromium: it can only show a browser that a connected Orca desktop
+          # renders and shares with it, so phones and the web client get an
+          # error on the browser pane. Electron renders pages here itself.
+          "ORCA_SERVE_RUNTIME=electron"
         ];
         ExecStart = "${serveStart}";
         # The pairing URL is printed on startup:
