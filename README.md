@@ -124,16 +124,8 @@ Some hard-won details:
   advertise an endpoint behind a reverse proxy. `localhost` does
   **not** work: the client reads a loopback endpoint as its own runtime and
   refuses to pair.
-- Since 1.4.281 `orca serve` defaults to orcad, a Node server with no Chromium.
-  It can only show a browser that a connected Orca desktop renders and shares
-  with it, so Orca Mobile and the web client fail on the browser pane while the
-  desktop app keeps working. The service sets `ORCA_SERVE_RUNTIME=electron` so
-  the host renders pages itself; the startup log must not say
-  `[serve] running on orcad`.
 - The runtime is an Electron process and will not start without an X server,
-  so the service wraps it in `xvfb-run` — an in-memory display, not a GUI —
-  at 1920×1080 rather than its default 640×480, which cramps the browser pages
-  the host renders for phones. Under
+  so the service wraps it in `xvfb-run` — an in-memory display, not a GUI. Under
   WSL specifically, WSLg's own display (`DISPLAY=:0`) makes it die with `SIGTRAP`.
 - On a tailnet the advertised address never changes. Without one, on WSL the
   LAN address survives reboots only if the NAT subnet is pinned in

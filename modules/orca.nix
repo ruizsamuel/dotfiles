@@ -54,9 +54,7 @@ let
     # --refuse-public: only localhost, LAN and Tailscale clients get in. Without
     # it Orca also accepts public addresses whenever the advertised address is
     # a hostname — as on `server` — or once any device has connected from one.
-    # xvfb-run's default screen is 640x480, and the browser pages this host
-    # renders for phones and the web client are confined to it.
-    exec ${pkgs.xvfb-run}/bin/xvfb-run -a -s "-screen 0 1920x1080x24" \
+    exec ${pkgs.xvfb-run}/bin/xvfb-run -a \
       ${orca}/bin/orca serve --port ${toString cfg.port} --pairing-address "$addr" \
         --refuse-public
   '';
@@ -193,11 +191,6 @@ in
           # (`claude`, ...) arrives too early and fails. Pointing at zsh makes
           # it use the zsh wrapper directly.
           "SHELL=%h/.nix-profile/bin/zsh"
-          # Since 1.4.281 `orca serve` defaults to orcad, a Node server with no
-          # Chromium: it can only show a browser that a connected Orca desktop
-          # renders and shares with it, so phones and the web client get an
-          # error on the browser pane. Electron renders pages here itself.
-          "ORCA_SERVE_RUNTIME=electron"
         ];
         ExecStart = "${serveStart}";
         # The pairing URL is printed on startup:
